@@ -216,11 +216,29 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--days", type=int, default=60)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--hevy-only", action="store_true", help="Refresh recent Hevy records independently; no Google API calls")
     args = parser.parse_args()
     if not 1 <= args.days <= 365:
         parser.error("--days must be 1..365")
     end = datetime.now(BERLIN).date()
     start = end - timedelta(days=args.days - 1)
+    if args.hevy_only:
+        # Fetch via the existing paginated API, then bound database writes to recent sessions.
+        # Authentication and unexpected empty responses fail visibly instead of appearing fresh.
+        workouts = fetch_hevy()
+        sessions, sets = hevy_rows(workouts)
+        if not sessions:
+            raise RuntimeError("Hevy returned no valid sessions; no data persisted")
+        sessions = [s for s in sessions if start <= s[1].astimezone(BERLIN).date() <= end]
+        ids = {s[0] for s in sessions}
+        sets = [s for s in sets if s[1] in ids]
+        if args.dry_run:
+            print(f"Dry run: {len(sessions)} Hevy sessions, {len(sets)} sets")
+        elif sessions:
+            persist(sessions, sets, [])
+        else:
+            print("Hevy API responded; no workouts in the requested date range. No data persisted.")
+        return
     sessions, sets = [], []
     hevy_status = "ok"
     try:

@@ -6,6 +6,7 @@ on:
     - cron: "10 7 * * *"
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - ".github/workflows/daily_google_health_sync.yml"
 
@@ -18,6 +19,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -30,6 +32,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install pipeline dependencies
+        id: dependencies
         run: pip install -r weekly_requirements.txt
 
       - name: Sync Google Health / Cronometer to private Neon
@@ -42,3 +45,10 @@ jobs:
         run: |
           test -n "$WITHINGS_DATABASE_URL" || (echo "Missing Neon database configuration" && exit 1)
           python scripts/18_ingest_google_health.py
+
+      - name: Sync Hevy workout sessions and sets to private Neon
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        env:
+          WITHINGS_DATABASE_URL: ${{ secrets.WITHINGS_DATABASE_URL }}
+          HEVY_API_KEY: ${{ secrets.HEVY_API_KEY }}
+        run: python scripts/19_sync_exercise_timeline.py --hevy-only --days 60

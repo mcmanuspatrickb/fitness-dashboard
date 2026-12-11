@@ -67,6 +67,56 @@ class ExerciseTimelineTests(unittest.TestCase):
         self.assertEqual(exercise.google_exercise_rows([source]), [])
 
 
+class HevyOnlySyncTests(unittest.TestCase):
+    def run_sync(self, args, workouts):
+        with patch("sys.argv", ["sync", "--hevy-only", "--days", "60", *args]), \
+             patch.object(exercise, "fetch_hevy", return_value=workouts), \
+             patch.object(exercise, "fetch_google_exercises") as google, \
+             patch.object(exercise, "persist") as persist:
+            exercise.main()
+            google.assert_not_called()
+            return persist
+
+    def workout(self, ident, day):
+        return {"id": ident, "start_time": day + "T12:00:00Z",
+                "end_time": day + "T13:00:00Z", "title": "Fictional",
+                "exercises": [{"title": "Squat (Barbell)", "sets": [
+                    {"weight_kg": 100, "reps": 5}]}]}
+
+    def test_only_recent_sessions_and_matching_sets_written(self):
+        day = datetime.now(exercise.BERLIN).date().isoformat()
+        persist = self.run_sync([], [self.workout("new", day),
+                                     self.workout("old", "2000-01-01")])
+        persist.assert_called_once()
+        sessions, sets, google = persist.call_args.args
+        self.assertEqual([s[0] for s in sessions], ["new"])
+        self.assertEqual([s[1] for s in sets], ["new"])
+        self.assertEqual(google, [])
+
+    def test_dry_run_never_persists(self):
+        day = datetime.now(exercise.BERLIN).date().isoformat()
+        self.run_sync(["--dry-run"], [self.workout("new", day)]).assert_not_called()
+
+    def test_empty_payload_fails_without_writes(self):
+        with patch("sys.argv", ["sync", "--hevy-only"]), \
+             patch.object(exercise, "fetch_hevy", return_value=[]), \
+             patch.object(exercise, "persist") as persist:
+            with self.assertRaises(RuntimeError):
+                exercise.main()
+            persist.assert_not_called()
+
+    def test_auth_failure_does_not_fall_through(self):
+        error = exercise.requests.HTTPError("Fictional unauthorized response")
+        with patch("sys.argv", ["sync", "--hevy-only"]), \
+             patch.object(exercise, "fetch_hevy", side_effect=error), \
+             patch.object(exercise, "fetch_google_exercises") as google, \
+             patch.object(exercise, "persist") as persist:
+            with self.assertRaises(exercise.requests.HTTPError):
+                exercise.main()
+            google.assert_not_called()
+            persist.assert_not_called()
+
+
 class FastingImportTests(unittest.TestCase):
     def test_epoch_milliseconds(self):
         start = 1793000000000
